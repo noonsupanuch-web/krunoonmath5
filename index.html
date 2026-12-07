@@ -47,6 +47,7 @@
     // 1. การตั้งค่าธีมสี และข้อมูลบทเรียนเริ่มต้น
     // =========================================================================
     const isGAS = typeof google !== 'undefined' && google.script && google.script.run;
+    const GAS_API_URL = 'https://script.google.com/macros/s/AKfycbwEVGbMk69iXVnUenZnbSMcFMewDmkGofzRj4_RYqwfMbn3ZBnBqsR2yZGijj9BI2dshg/exec';
 
     const THEMES = {
       pink: {
@@ -510,8 +511,33 @@
       });
     }
 
+    // ฟังก์ชันส่งคำขอไปยัง Google Apps Script Web App URL (ใช้เมื่อรันนอก Google Apps Script)
+    async function callGasApi(action, payload = {}) {
+      if (!GAS_API_URL) throw new Error('ยังไม่ได้ตั้งค่า GAS_API_URL');
+      const isGet = action === 'getInitialData';
+      const url = isGet ? `${GAS_API_URL}?action=getInitialData` : GAS_API_URL;
+      const options = isGet
+        ? { method: 'GET', redirect: 'follow' }
+        : {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({ action, ...payload }),
+            redirect: 'follow'
+          };
+
+      const response = await fetch(url, options);
+      const text = await response.text();
+      try {
+        return JSON.parse(text);
+      } catch {
+        throw new Error('กรุณาอัปเดตโค้ด Code.gs และ Deploy เป็นเวอร์ชันใหม่เพื่อเปิดใช้งาน API');
+      }
+    }
+
     function persistSettings(notify = true) {
       syncHeadMetadata();
+      try { localStorage.setItem('krunoon_gas_settings', JSON.stringify(state.settings)); } catch {}
+
       if (isGAS) {
         google.script.run
           .withSuccessHandler((res) => {
@@ -523,15 +549,24 @@
           })
           .withFailureHandler((err) => showToast('เกิดข้อผิดพลาด: ' + err.message, 'error'))
           .saveSettings(state.settings);
-      } else {
-        try {
-          localStorage.setItem('krunoon_gas_settings', JSON.stringify(state.settings));
-          if (notify) showToast('บันทึกการตั้งค่าเรียบร้อย ✨');
-        } catch {}
+      } else if (GAS_API_URL) {
+        callGasApi('saveSettings', { settings: state.settings })
+          .then((res) => {
+            if (res && res.success) {
+              if (notify) showToast('บันทึกการตั้งค่าลง Google Sheets แล้ว ✨');
+            } else {
+              showToast(res?.error || 'บันทึกไม่สำเร็จ', 'error');
+            }
+          })
+          .catch((err) => showToast(err.message, 'error'));
+      } else if (notify) {
+        showToast('บันทึกการตั้งค่าเรียบร้อย ✨');
       }
     }
 
     function persistStudents(notify = true) {
+      try { localStorage.setItem('krunoon_gas_students', JSON.stringify(state.students)); } catch {}
+
       if (isGAS) {
         google.script.run
           .withSuccessHandler((res) => {
@@ -543,16 +578,28 @@
           })
           .withFailureHandler((err) => showToast('เกิดข้อผิดพลาด: ' + err.message, 'error'))
           .saveStudents(state.students);
-      } else {
-        try {
-          localStorage.setItem('krunoon_gas_students', JSON.stringify(state.students));
-          if (notify) showToast('อัปเดตรายชื่อนักเรียนแล้ว ✅');
-        } catch {}
+      } else if (GAS_API_URL) {
+        callGasApi('saveStudents', { students: state.students })
+          .then((res) => {
+            if (res && res.success) {
+              if (notify) showToast('อัปเดตรายชื่อนักเรียนลง Google Sheets แล้ว ✅');
+            } else {
+              showToast(res?.error || 'บันทึกไม่สำเร็จ', 'error');
+            }
+          })
+          .catch((err) => showToast(err.message, 'error'));
+      } else if (notify) {
+        showToast('อัปเดตรายชื่อนักเรียนแล้ว ✅');
       }
     }
 
     function persistTopics(notify = true) {
       const customPayload = buildCustomTopicsPayload();
+      try {
+        localStorage.setItem('krunoon_gas_topicConfig', JSON.stringify(state.topicConfig));
+        localStorage.setItem('krunoon_gas_customTopics', JSON.stringify(customPayload));
+      } catch {}
+
       if (isGAS) {
         google.script.run
           .withSuccessHandler((res) => {
@@ -564,17 +611,25 @@
           })
           .withFailureHandler((err) => showToast('เกิดข้อผิดพลาด: ' + err.message, 'error'))
           .saveTopicData(state.topicConfig, customPayload);
-      } else {
-        try {
-          localStorage.setItem('krunoon_gas_topicConfig', JSON.stringify(state.topicConfig));
-          localStorage.setItem('krunoon_gas_customTopics', JSON.stringify(customPayload));
-          if (notify) showToast('บันทึกข้อมูลบทเรียนเรียบร้อย 📚');
-        } catch {}
+      } else if (GAS_API_URL) {
+        callGasApi('saveTopicData', { topicConfig: state.topicConfig, customTopics: customPayload })
+          .then((res) => {
+            if (res && res.success) {
+              if (notify) showToast('บันทึกข้อมูลบทเรียนลง Google Sheets แล้ว 📚');
+            } else {
+              showToast(res?.error || 'บันทึกไม่สำเร็จ', 'error');
+            }
+          })
+          .catch((err) => showToast(err.message, 'error'));
+      } else if (notify) {
+        showToast('บันทึกข้อมูลบทเรียนเรียบร้อย 📚');
       }
     }
 
     function persistScore(scoreKey, score, total) {
       state.scoresData[scoreKey] = score;
+      try { localStorage.setItem('krunoon_gas_scores', JSON.stringify(state.scoresData)); } catch {}
+
       const payload = {
         scoreKey,
         studentId: state.currentUser?.studentId || state.currentUser?.id || '',
@@ -593,12 +648,46 @@
           })
           .withFailureHandler((err) => showToast('บันทึกคะแนนไม่สำเร็จ: ' + err.message, 'error'))
           .saveScore(payload);
+      } else if (GAS_API_URL) {
+        callGasApi('saveScore', { payload })
+          .then((res) => {
+            if (res && res.success) {
+              showToast('บันทึกคะแนนลง Google Sheets เรียบร้อย 🎉');
+            } else {
+              showToast(res?.error || 'บันทึกคะแนนไม่สำเร็จ', 'error');
+            }
+          })
+          .catch((err) => showToast(err.message, 'error'));
       } else {
-        try {
-          localStorage.setItem('krunoon_gas_scores', JSON.stringify(state.scoresData));
-          showToast('บันทึกคะแนนเรียบร้อย 🎉');
-        } catch {}
+        showToast('บันทึกคะแนนเรียบร้อย 🎉');
       }
+    }
+
+    function applyLoadedData(res) {
+      if (res && res.success) {
+        if (res.students && res.students.length > 0) state.students = res.students;
+        if (res.scoresData) state.scoresData = res.scoresData;
+        if (res.topicConfig && Object.keys(res.topicConfig).length > 0) {
+          state.topicConfig = { ...state.topicConfig, ...res.topicConfig };
+        }
+        if (res.customTopics) applyCustomTopics(res.customTopics);
+        if (res.settings) state.settings = { ...state.settings, ...res.settings };
+      }
+    }
+
+    function loadLocalFallback() {
+      try {
+        const s = localStorage.getItem('krunoon_gas_settings');
+        const std = localStorage.getItem('krunoon_gas_students');
+        const sc = localStorage.getItem('krunoon_gas_scores');
+        const tc = localStorage.getItem('krunoon_gas_topicConfig');
+        const ct = localStorage.getItem('krunoon_gas_customTopics');
+        if (s) state.settings = { ...state.settings, ...JSON.parse(s) };
+        if (std) state.students = JSON.parse(std);
+        if (sc) state.scoresData = JSON.parse(sc);
+        if (tc) state.topicConfig = { ...state.topicConfig, ...JSON.parse(tc) };
+        if (ct) applyCustomTopics(JSON.parse(ct));
+      } catch {}
     }
 
     function loadInitialData() {
@@ -613,39 +702,36 @@
       if (isGAS) {
         google.script.run
           .withSuccessHandler((res) => {
-            if (res && res.success) {
-              if (res.students && res.students.length > 0) state.students = res.students;
-              if (res.scoresData) state.scoresData = res.scoresData;
-              if (res.topicConfig && Object.keys(res.topicConfig).length > 0) {
-                state.topicConfig = { ...state.topicConfig, ...res.topicConfig };
-              }
-              if (res.customTopics) applyCustomTopics(res.customTopics);
-              if (res.settings) state.settings = { ...state.settings, ...res.settings };
-            }
+            applyLoadedData(res);
             syncHeadMetadata();
             render();
             hideLoader();
           })
           .withFailureHandler((err) => {
             showToast('โหลดข้อมูลจาก Google Sheets ไม่สำเร็จ: ' + err.message, 'error');
+            loadLocalFallback();
             syncHeadMetadata();
             render();
             hideLoader();
           })
           .getInitialData();
+      } else if (GAS_API_URL) {
+        callGasApi('getInitialData')
+          .then((res) => {
+            applyLoadedData(res);
+            syncHeadMetadata();
+            render();
+            hideLoader();
+          })
+          .catch((err) => {
+            showToast(err.message, 'info');
+            loadLocalFallback();
+            syncHeadMetadata();
+            render();
+            hideLoader();
+          });
       } else {
-        try {
-          const s = localStorage.getItem('krunoon_gas_settings');
-          const std = localStorage.getItem('krunoon_gas_students');
-          const sc = localStorage.getItem('krunoon_gas_scores');
-          const tc = localStorage.getItem('krunoon_gas_topicConfig');
-          const ct = localStorage.getItem('krunoon_gas_customTopics');
-          if (s) state.settings = { ...state.settings, ...JSON.parse(s) };
-          if (std) state.students = JSON.parse(std);
-          if (sc) state.scoresData = JSON.parse(sc);
-          if (tc) state.topicConfig = { ...state.topicConfig, ...JSON.parse(tc) };
-          if (ct) applyCustomTopics(JSON.parse(ct));
-        } catch {}
+        loadLocalFallback();
         syncHeadMetadata();
         render();
         hideLoader();
@@ -1595,7 +1681,7 @@
     function uploadPdfFile(e) {
       const file = e.target.files?.[0];
       if (!file) return;
-      if (isGAS && file.size > 30000) {
+      if ((isGAS || GAS_API_URL) && file.size > 30000) {
         showToast('ไฟล์ PDF ใหญ่เกินขีดจำกัดเซลล์ Google Sheets แนะนำให้อัปโหลดลง Google Drive แล้ววางลิงค์แทนค่ะ 💡', 'error');
         e.target.value = null;
         return;
