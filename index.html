@@ -345,6 +345,7 @@
       isEditingHeaderTitle: false,
       loginError: '',
       showPassword: false,
+      syncStatus: 'connecting', // connecting, connected, offline
 
       // ตั้งค่าหน้าเพจ & ธีม
       settings: {
@@ -515,7 +516,8 @@
     async function callGasApi(action, payload = {}) {
       if (!GAS_API_URL) throw new Error('ยังไม่ได้ตั้งค่า GAS_API_URL');
       const isGet = action === 'getInitialData';
-      const url = isGet ? `${GAS_API_URL}?action=getInitialData` : GAS_API_URL;
+      // ใส่พารามิเตอร์ t เพื่อป้องกันเบราว์เซอร์จำแคชข้อมูลเก่าจาก Google Sheets
+      const url = isGet ? `${GAS_API_URL}?action=getInitialData&t=${Date.now()}` : GAS_API_URL;
       const options = isGet
         ? { method: 'GET', redirect: 'follow' }
         : {
@@ -526,6 +528,9 @@
           };
 
       const response = await fetch(url, options);
+      if (!response.ok) {
+        throw new Error(`เชื่อมต่อ Google Sheets ไม่สำเร็จ (HTTP ${response.status})`);
+      }
       const text = await response.text();
       try {
         return JSON.parse(text);
@@ -703,11 +708,13 @@
         google.script.run
           .withSuccessHandler((res) => {
             applyLoadedData(res);
+            state.syncStatus = 'connected';
             syncHeadMetadata();
             render();
             hideLoader();
           })
           .withFailureHandler((err) => {
+            state.syncStatus = 'offline';
             showToast('โหลดข้อมูลจาก Google Sheets ไม่สำเร็จ: ' + err.message, 'error');
             loadLocalFallback();
             syncHeadMetadata();
@@ -718,24 +725,39 @@
       } else if (GAS_API_URL) {
         callGasApi('getInitialData')
           .then((res) => {
-            applyLoadedData(res);
-            syncHeadMetadata();
-            render();
+            if (res && res.success) {
+              applyLoadedData(res);
+              state.syncStatus = 'connected';
+              syncHeadMetadata();
+              render();
+              showToast('เชื่อมต่อข้อมูลจาก Google Sheets สำเร็จ ✅', 'info');
+            } else {
+              throw new Error(res?.error || 'ไม่สามารถอ่านข้อมูลจาก Google Sheets ได้');
+            }
             hideLoader();
           })
           .catch((err) => {
-            showToast(err.message, 'info');
+            state.syncStatus = 'offline';
+            showToast(err.message, 'error');
             loadLocalFallback();
             syncHeadMetadata();
             render();
             hideLoader();
           });
       } else {
+        state.syncStatus = 'offline';
         loadLocalFallback();
         syncHeadMetadata();
         render();
         hideLoader();
       }
+    }
+
+    function refreshFromSheets() {
+      state.syncStatus = 'connecting';
+      render();
+      showToast('กำลังซิงค์ข้อมูลล่าสุดจาก Google Sheets...', 'info');
+      loadInitialData();
     }
 
     // =========================================================================
@@ -835,6 +857,11 @@
                   เข้าสู่ห้องเรียน 🚀
                 </button>
               </form>
+
+              <div class="mt-5 pt-3 border-t border-gray-100 flex items-center justify-center gap-2 text-xs font-medium text-gray-500">
+                <span class="w-2 h-2 rounded-full ${state.syncStatus === 'connected' ? 'bg-emerald-500' : state.syncStatus === 'connecting' ? 'bg-amber-400 animate-pulse' : 'bg-gray-400'}"></span>
+                <span>${state.syncStatus === 'connected' ? 'เชื่อมต่อฐานข้อมูล Google Sheets พร้อมใช้งาน' : state.syncStatus === 'connecting' ? 'กำลังเชื่อมต่อฐานข้อมูล...' : 'พร้อมใช้งาน (โหมดออฟไลน์)'}</span>
+              </div>
             </div>
           </div>
         </div>
@@ -868,9 +895,18 @@
               <span class="p-2.5 rounded-2xl ${theme.softBg} ${theme.textMain}"><i data-lucide="settings" class="w-7 h-7"></i></span>
               ระบบจัดการหลังบ้านครูนุ่น ✨
             </h2>
-            <span class="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-bold self-start sm:self-auto ${theme.badge}">
-              <i data-lucide="palette" class="w-4 h-4"></i> ธีมปัจจุบัน: ${esc(theme.name)}
-            </span>
+            <div class="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+              <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold ${state.syncStatus === 'connected' ? 'bg-emerald-100 text-emerald-700' : state.syncStatus === 'connecting' ? 'bg-amber-100 text-amber-700' : 'bg-red-100 text-red-700'}">
+                <span class="w-2 h-2 rounded-full ${state.syncStatus === 'connected' ? 'bg-emerald-500' : state.syncStatus === 'connecting' ? 'bg-amber-500 animate-pulse' : 'bg-red-500'}"></span>
+                ${state.syncStatus === 'connected' ? 'เชื่อมต่อ Google Sheets แล้ว' : state.syncStatus === 'connecting' ? 'กำลังเชื่อมต่อ...' : 'โหมดออฟไลน์ (เช็คการ Deploy)'}
+              </span>
+              <button onclick="refreshFromSheets()" class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold bg-white hover:bg-gray-50 text-gray-700 border border-gray-200 shadow-sm transition-all">
+                <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i> ซิงค์ข้อมูลล่าสุด
+              </button>
+              <span class="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-bold ${theme.badge}">
+                <i data-lucide="palette" class="w-4 h-4"></i> ธีมปัจจุบัน: ${esc(theme.name)}
+              </span>
+            </div>
           </div>
 
           <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-6 bg-white p-2 rounded-3xl shadow-sm border border-gray-100">
@@ -913,11 +949,11 @@
                     <button onclick="openTopicEditor('${topic.id}')" class="flex items-center gap-1.5 px-4 py-2 rounded-xl font-bold text-sm bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200 transition-all">
                       <i data-lucide="edit-3" class="w-4 h-4"></i> เพิ่มสื่อ/เนื้อหา ${mediaCount > 0 ? `(${mediaCount})` : ''}
                     </button>
-                    <select onchange="changeTopicTerm('${topic.id}', this.value)" class="p-2 border-2 border-indigo-100 rounded-xl bg-white text-indigo-700 font-bold text-sm focus:outline-none">
+                    <select onchange="changeTopicTerm('${topic.id}', this.value)" class="p-2 border-2 border-indigo-100 rounded-xl bg-white text-indigo-700 font-bold text-sm">
                       <option value="1" ${cfg.term === 1 ? 'selected' : ''}>เทอม 1</option>
                       <option value="2" ${cfg.term === 2 ? 'selected' : ''}>เทอม 2</option>
                     </select>
-                    <button onclick="toggleTopicOpen('${topic.id}')" class="flex items-center gap-2 px-4 py-2 rounded-xl font-bold text-sm text-white transition-all w-32 justify-center ${cfg.isOpen ? 'bg-emerald-500 hover:bg-emerald-600' : 'bg-red-500 hover:bg-red-600'}">
+                    <button onclick="toggleTopicOpen('${topic.id}')" class="flex items-center gap-2 px-4 py-2 rounded-xl font-bold text-sm text-white w-32 justify-center ${cfg.isOpen ? 'bg-emerald-500 hover:bg-emerald-600' : 'bg-red-500 hover:bg-red-600'}">
                       <i data-lucide="${cfg.isOpen ? 'unlock' : 'lock'}" class="w-4 h-4"></i> ${cfg.isOpen ? 'เปิดเรียน' : 'ปิดเนื้อหา'}
                     </button>
                   </div>
@@ -947,23 +983,23 @@
             </button>
           </div>
 
-          <!-- 1. ภาพรวม & วิดีโอ -->
+          <!-- 1. ภาพรวมและวิดีโอ -->
           <div class="bg-slate-50 p-5 rounded-2xl border border-slate-200 space-y-4">
             <h4 class="font-bold text-gray-800 flex items-center gap-2"><i data-lucide="file-text" class="w-5 h-5 text-indigo-500"></i> ภาพรวมเนื้อหา & วิดีโอ</h4>
             <div>
               <label class="text-xs font-bold text-gray-600 block mb-1">คำอธิบายสรุปภาพรวม</label>
-              <textarea id="edit-summary" rows="3" class="w-full p-3 rounded-xl border border-gray-200 bg-white text-sm focus:outline-none focus:border-indigo-400">${esc(topic.summary)}</textarea>
+              <textarea id="edit-summary" rows="3" class="w-full p-3 rounded-xl border border-gray-200 bg-white text-sm">${esc(topic.summary || '')}</textarea>
             </div>
             <div>
               <label class="text-xs font-bold text-gray-600 block mb-1">ลิงค์วิดีโอ YouTube</label>
-              <input id="edit-video" type="text" value="${esc(topic.videoUrl)}" placeholder="https://www.youtube.com/watch?v=..." class="w-full p-3 rounded-xl border border-gray-200 bg-white text-sm focus:outline-none focus:border-indigo-400" />
+              <input id="edit-video" type="text" value="${esc(topic.videoUrl || '')}" placeholder="https://www.youtube.com/watch?v=..." class="w-full p-3 rounded-xl border border-gray-200 bg-white text-sm" />
             </div>
             <button onclick="saveTopicOverview()" class="bg-indigo-600 hover:bg-indigo-700 text-white font-bold px-5 py-2.5 rounded-xl text-sm shadow-sm">
               บันทึกภาพรวม & วิดีโอ
             </button>
           </div>
 
-          <!-- 2. เอกสาร PDF -->
+          <!-- 2. ไฟล์ PDF -->
           <div class="bg-rose-50/70 p-5 rounded-2xl border border-rose-200 space-y-4">
             <h4 class="font-bold text-rose-800 flex items-center gap-2"><i data-lucide="file-text" class="w-5 h-5 text-rose-500"></i> เอกสาร PDF ประกอบการเรียน</h4>
             <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
